@@ -48,6 +48,7 @@ async def test_thermostat_relay_and_meter_updates():
 
     push("RSN 1001 TH_Stue001 7 1 1 22.0 21.4 -0.3")      # wants heat; adjusted on the thermostat
     assert (stue.setpoint, stue.adjustment, stue.effective_setpoint) == (22.0, -0.3, 21.7)
+    assert stue.last_thermostat_fields == ["1", "1", "22.0", "21.4", "-0.3"]
     assert (stue.measured_temperature, stue.heat_demand) == (21.4, True)
     push("RSN 1002 R_VKStue001 8 1 1 0")
     assert stue.relay_on is True

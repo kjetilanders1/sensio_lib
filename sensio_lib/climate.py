@@ -66,6 +66,7 @@ class ClimateZone(_Observable):
         self.heat_demand: bool | None = None
         self.relay_on: bool | None = None
         self.mode_index: int | None = None
+        self.last_thermostat_fields: list[str] | None = None  # raw, for diagnostics
 
     @property
     def unique_id(self) -> str:
@@ -93,6 +94,8 @@ class ClimateZone(_Observable):
     def handle(self, message: RsnMessage) -> None:
         """Update from an RSN message addressed to this zone."""
         changed = False
+        if message.address == self.thermostat_address:
+            self.last_thermostat_fields = list(message.fields)
         if message.address == self.thermostat_address and len(message.fields) >= 4:
             demand, setpoint, measured = message.fields[1], _float(message.fields[2]), _float(message.fields[3])
             adjustment = _float(message.fields[4]) if len(message.fields) >= 5 else None
