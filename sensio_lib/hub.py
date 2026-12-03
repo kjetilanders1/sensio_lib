@@ -135,6 +135,16 @@ class Hub:
         for address in addresses:
             await self._socket_manager.send_command(f"d_obj {address}")
 
+    async def query_setpoint_slots(self) -> None:
+        """Read every zone's comfort/saving/frost setpoints (ThermSc) with ``d_obj`` (read only).
+
+        Whether the controller pushes a change made in the app is not known, so
+        callers re-read these periodically.
+        """
+        for zone in self._climate_zones:
+            if zone.slots_address is not None:
+                await self._socket_manager.send_command(f"d_obj {zone.slots_address}")
+
     def _handle_message(self, message: Message) -> None:
         """Update lights, dimmers, heating zones and the meter from RSN notifications."""
         if not isinstance(message, RsnMessage):

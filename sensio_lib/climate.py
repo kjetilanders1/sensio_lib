@@ -11,6 +11,9 @@ Observed formats (Sensio SC-1):
   the zone regulates to ``setpoint + adjust`` (living room on 2026-11-08:
   22.0 - 2.3 = 19.7 at 20.4 measured, relay off).
 - Heat relay (type 8): ``RSN <addr> R_VK<Room><n> 8 1 <on> 0``.
+- Setpoint slots (``ThermSc``, ``M_<Room><n>_Sc``): ``d_obj`` answers
+  ``SSN <addr> M_<Room><n>_Sc 23 1 0 <comfort> <saving> <frost>`` (read on an
+  SC-1 on 2026-12-03, e.g. living room 21.000 18.000 10.000).
 - Active mode (``ThermCur``, ``M_<Room><n>_Cur``, type 23): the index of the
   setpoint slot in use, 0 = comfort, 1 = saving, 2 = frost protection (as in
   sk0zzi/sensio_lib, which found the protocol on an X1).
@@ -53,13 +56,18 @@ class ClimateZone(_Observable):
     """One heating zone (thermostat + heat relay). Read-only."""
 
     def __init__(self, zone_id: str, name: str, thermostat_address: int, relay_address: int | None,
-                 mode_address: int | None = None) -> None:
+                 mode_address: int | None = None, slots_address: int | None = None) -> None:
         super().__init__()
         self.zone_id = zone_id
         self.name = name
         self.thermostat_address = thermostat_address
         self.relay_address = relay_address
         self.mode_address = mode_address
+        self.slots_address = slots_address
+        # Setpoint per slot from ThermSc: comfort, saving, frost protection.
+        self.comfort_setpoint: float | None = None
+        self.saving_setpoint: float | None = None
+        self.frost_setpoint: float | None = None
         self.measured_temperature: float | None = None
         self.setpoint: float | None = None
         self.adjustment: float | None = None
@@ -89,7 +97,8 @@ class ClimateZone(_Observable):
     @property
     def addresses(self) -> list[int]:
         """Addresses whose messages update this zone (and that ``d_obj`` reads)."""
-        return [a for a in (self.thermostat_address, self.relay_address, self.mode_address) if a is not None]
+        return [a for a in (self.thermostat_address, self.relay_address, self.mode_address, self.slots_address)
+                if a is not None]
 
     def handle(self, message: RsnMessage) -> None:
         """Update from an RSN message addressed to this zone."""
@@ -108,6 +117,11 @@ class ClimateZone(_Observable):
             if on != self.relay_on:
                 self.relay_on = on
                 changed = True
+        elif message.address == self.slots_address and len(message.fields) >= 5:
+            slots = (_float(message.fields[2]), _float(message.fields[3]), _float(message.fields[4]))
+            if slots != (self.comfort_setpoint, self.saving_setpoint, self.frost_setpoint):
+                self.comfort_setpoint, self.saving_setpoint, self.frost_setpoint = slots
+                changed = True
         elif message.address == self.mode_address and message.value is not None:
             index = int(round(message.value))
             if index != self.mode_index:
@@ -120,7 +134,8 @@ class ClimateZone(_Observable):
         return (f"ClimateZone(name={self.name!r}, measured={self.measured_temperature}, "
                 f"setpoint={self.setpoint}, adjustment={self.adjustment}, "
                 f"effective={self.effective_setpoint}, demand={self.heat_demand}, relay={self.relay_on}, "
-                f"mode={self.mode or self.mode_index})")
+                f"mode={self.mode or self.mode_index}, slots=({self.comfort_setpoint}, {self.saving_setpoint}, "
+                f"{self.frost_setpoint}))")
 
 
 class PowerMeter(_Observable):
@@ -161,6 +176,7 @@ def parse_climate(functions: list[dict]) -> tuple[list[ClimateZone], PowerMeter 
     """Build thermostat zones and the power meter from the project's functions."""
     relays = {f["zoneId"]: f["address"] for f in functions if f.get("subType") == "HeatRelay"}
     modes = {f["zoneId"]: f["address"] for f in functions if f.get("subType") == "ThermCur"}
+    slots = {f["zoneId"]: f["address"] for f in functions if f.get("subType") == "ThermSc"}
     zones = [
         ClimateZone(
             zone_id=f["zoneId"],
@@ -168,6 +184,7 @@ def parse_climate(functions: list[dict]) -> tuple[list[ClimateZone], PowerMeter 
             thermostat_address=f["address"],
             relay_address=relays.get(f["zoneId"]),
             mode_address=modes.get(f["zoneId"]),
+            slots_address=slots.get(f["zoneId"]),
         )
         for f in functions
         if f.get("subType") == "Thermostat"

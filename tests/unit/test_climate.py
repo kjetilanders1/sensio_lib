@@ -13,6 +13,7 @@ FUNCS = {"functions": [
     {"address": 1002, "subType": "HeatRelay",  "name": "R_VKStue001", "displayName": "Stue Temperature Relay", "zoneId": "z-stue", "subGroupId": 0},
     {"address": 1003, "subType": "TempCurAvg", "name": "M_StueTempCurAvg", "displayName": "Stue Zone Temp Cur Avg", "zoneId": "z-stue", "subGroupId": 0},
     {"address": 1004, "subType": "ThermCur",   "name": "M_Stue001_Cur", "displayName": "Stue Temperature Scene", "zoneId": "z-stue", "subGroupId": 0},
+    {"address": 1005, "subType": "ThermSc",    "name": "M_Stue001_Sc", "displayName": "Stue Temperature Scene", "zoneId": "z-stue", "subGroupId": 0},
     {"address": 2001, "subType": "Thermostat", "name": "TH_Bad002", "displayName": "Bad 2.etg Thermostat", "zoneId": "z-bad", "subGroupId": 0},
     {"address": 3001, "subType": "MeterReader", "name": "M_MeterCur", "displayName": "Meter value", "zoneId": "z-house", "subGroupId": 0},
     {"address": 3002, "subType": "MeterSum", "name": "M_MeterSum", "displayName": "Meter Sum", "zoneId": "z-house", "subGroupId": 0},
@@ -69,7 +70,7 @@ async def test_query_state_reads_with_d_obj_and_ssn_updates():
     sm.send_command = AsyncMock()
     await hub.query_state()
     assert [c.args[0] for c in sm.send_command.call_args_list] == [
-        "d_obj 1001", "d_obj 1002", "d_obj 1004", "d_obj 2001", "d_obj 3001", "d_obj 3002"]
+        "d_obj 1001", "d_obj 1002", "d_obj 1004", "d_obj 1005", "d_obj 2001", "d_obj 3001", "d_obj 3002"]
     assert not any(c.args[0].startswith(("new_state", "set_value")) for c in sm.send_command.call_args_list)
 
     stue = hub.get_climate_zones()[0]
@@ -106,3 +107,37 @@ async def test_living_room_2026_11_08_wants_no_heat():
     push("SSN 1001 TH_Stue060 7 1 0 22.0 20.4 -2.3")      # real answer to d_obj
     assert stue.effective_setpoint == 19.7 and stue.measured_temperature > stue.effective_setpoint
     assert stue.heat_demand is False
+
+
+async def test_setpoint_slots_from_thermsc_and_setpoint_before_mode():
+    hub, push = await make_hub()
+    stue = hub.get_climate_zones()[0]
+    assert stue.slots_address == 1005 and 1005 in stue.addresses
+    push("SSN 1005 M_Stue001_Sc 23 1 0 21.000 18.000 10.000")     # answer to d_obj
+    assert (stue.comfort_setpoint, stue.saving_setpoint, stue.frost_setpoint) == (21.0, 18.0, 10.0)
+    push("RSN 1004 M_Stue001_Cur 23 1 0 1.00")                    # saving
+    push("RSN 1001 TH_Stue001 7 1 0 18.0 18.2 0.0")
+    # Comfort start: the controller sends the new setpoint BEFORE the mode change.
+    push("RSN 1001 TH_Stue001 7 1 1 21.0 18.0 0.0")
+    assert (stue.mode, stue.setpoint) == ("saving", 21.0)
+    push("RSN 1004 M_Stue001_Cur 23 1 0 0.00")
+    assert stue.mode == "comfort"
+    # The slots only come from ThermSc, so the order can't put 21 in the saving slot.
+    assert (stue.comfort_setpoint, stue.saving_setpoint) == (21.0, 18.0)
+    push("RSN 1005 M_Stue001_Sc 23 1 0 21.000 20.000 10.000")     # saving changed in the app
+    assert stue.saving_setpoint == 20.0
+
+
+async def test_query_state_reads_thermsc():
+    hub, _ = await make_hub()
+    hub._socket_manager.send_command = AsyncMock()
+    await hub.query_state()
+    sent = [c.args[0] for c in hub._socket_manager.send_command.call_args_list]
+    assert "d_obj 1005" in sent and all(c.startswith("d_obj ") for c in sent)
+
+
+async def test_query_setpoint_slots_reads_only_thermsc():
+    hub, _ = await make_hub()
+    hub._socket_manager.send_command = AsyncMock()
+    await hub.query_setpoint_slots()
+    assert [c.args[0] for c in hub._socket_manager.send_command.call_args_list] == ["d_obj 1005"]
